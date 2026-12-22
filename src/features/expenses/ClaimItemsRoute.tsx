@@ -159,6 +159,7 @@ export function ClaimItemsRoute() {
       }
       onToggleClosed={closed => void run(() => repository.setClaimingClosed(expenseId, closed))}
       onAddPerson={home.me.role === 'participant' ? undefined : addPerson}
+      title={claims.description}
     />
   )
 }

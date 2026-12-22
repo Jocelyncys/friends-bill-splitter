@@ -273,7 +273,12 @@
     "unitsFor": "{{name}} 的 {{item}} 份数",
     "unitsMine": "你的 {{item}} 份数",
     "howMany": "你吃了几份？",
-    "nameUnits": "{{name}} ×{{count}}"
+    "nameUnits": "{{name}} ×{{count}}",
+    "splitRest_other": "其余项目平分（{{count}} 项）",
+    "shareSummary": "分享每人应付",
+    "summaryTotal": "合计：{{amount}}",
+    "shareFailed": "无法分享或复制，请重试。",
+    "splitRest_one": "其余项目平分（1 项）"
   },
   "actionError": {
     "item_not_found": "找不到这个项目。",

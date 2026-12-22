@@ -357,4 +357,56 @@ describe('items with a quantity (claim by unit)', () => {
       expect(onAddPerson).toHaveBeenCalledWith('Chen')
     })
   })
+
+  describe('split the rest equally', () => {
+    const satay: ClaimItemView = { ...unclaimed }
+    const teh: ClaimItemView = { id: 'i2', description: 'Teh', quantity: 1, totalCents: 300, claims: [{ userId: 'alice', amountCents: 300 }], assigned: true }
+    const beer: ClaimItemView = { id: 'i3', description: 'Beer', quantity: 3, totalCents: 3000, claims: [], assigned: false }
+    const roti: ClaimItemView = { id: 'i4', description: 'Roti', quantity: 1, totalCents: 200, claims: [], assigned: false }
+
+    it('gives every quantity 1 item nobody has to everyone, and leaves the rest alone', async () => {
+      const onAssign = vi.fn().mockResolvedValue(true)
+      render(<ClaimItemsPage role="owner" currentUserId="alice" participants={participants} items={[satay, teh, beer, roti]} onAssign={onAssign} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Split the rest equally (2 items)' }))
+      await vi.waitFor(() => expect(onAssign).toHaveBeenCalledTimes(2))
+      expect(onAssign).toHaveBeenCalledWith('i1', ['alice', 'ben'])
+      expect(onAssign).toHaveBeenCalledWith('i4', ['alice', 'ben'])
+    })
+
+    it('is not offered to participants', () => {
+      render(<ClaimItemsPage role="participant" currentUserId="ben" participants={participants} items={[satay]} onAssign={vi.fn()} />)
+      expect(screen.queryByRole('button', { name: /Split the rest/ })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('share who pays what', () => {
+    const done: ClaimItemView = { ...unclaimed, assigned: true, claims: [{ userId: 'alice', amountCents: 501 }, { userId: 'ben', amountCents: 500 }] }
+
+    it('waits until every item has someone', () => {
+      render(<ClaimItemsPage role="owner" currentUserId="alice" participants={participants} items={[unclaimed]} />)
+      expect(screen.queryByRole('button', { name: 'Share who pays what' })).not.toBeInTheDocument()
+    })
+
+    it('copies the summary when the share sheet is not available', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'share', { value: undefined, configurable: true })
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      render(<ClaimItemsPage role="participant" currentUserId="ben" participants={participants} items={[done]} title="Dinner" />)
+      await userEvent.click(screen.getByRole('button', { name: 'Share who pays what' }))
+      // formatMoney puts a no-break space after RM.
+      expect(writeText.mock.calls[0][0].replace(/\u00a0/g, ' ')).toBe('Dinner\nAlice: RM 5.01\nBen: RM 5.00\nTotal: RM 10.01')
+      expect(await screen.findByText('Copied')).toBeInTheDocument()
+    })
+
+    it('shares what each person pays, with discounts and tax spread over their items', async () => {
+      const share = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'share', { value: share, configurable: true })
+      render(<ClaimItemsPage role="owner" currentUserId="alice" participants={participants} items={[done]} title="Dinner"
+        adjustmentCents={99} totalCents={1100} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Share who pays what' }))
+      expect(share.mock.calls[0][0].title).toBe('Dinner')
+      expect(share.mock.calls[0][0].text).toMatch(/^Dinner\nAlice: RM\s5\.5\d\nBen: RM\s5\.\d\d\nTotal: RM\s11\.00$/)
+      Object.defineProperty(navigator, 'share', { value: undefined, configurable: true })
+    })
+  })
 })

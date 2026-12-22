@@ -79,6 +79,8 @@ type Props = {
    * Added from a quantity 1 item, they are also picked for that item.
    */
   onAddPerson?: (name: string) => Promise<string | null>
+  /** The expense name, first line of the shared "who pays what" summary. */
+  title?: string
 }
 
 type Pick = string[] | Units | number
@@ -107,6 +109,7 @@ export function ClaimItemsPage({
   onAssignUnits,
   onToggleClosed,
   onAddPerson,
+  title = '',
 }: Props) {
   const { t, i18n } = useTranslation()
   // Picks tapped but not saved yet (missing = the saved state), and each item's save status.
@@ -228,6 +231,40 @@ export function ClaimItemsPage({
     return true
   }
   const canAddPeople = manage && onAddPerson !== undefined
+
+  // Quantity 1 items nobody has yet. ponytail: quantity > 1 items are split by whole units, so they still need
+  // someone to set the units; an even unit split would only work when the quantity divides by the people.
+  const rest = items.filter(i => i.quantity === 1 && i.claims.length === 0 && picking[`assign:${i.id}`] === undefined)
+  const everyone = participants.map(p => p.id)
+  // Each item saves through the same delayed save as tapping its chips.
+  const splitRest = () => rest.forEach(item => pick(`assign:${item.id}`, item.id, everyone))
+
+  // "Who pays what", once every item has someone.
+  const [shareStatus, setShareStatus] = useState<'copied' | 'failed' | null>(null)
+  const summary = unallocated > 0 ? [] : pays.length > 0
+    ? pays.map(row => ({ name: row.name, cents: row.paysCents }))
+    : participants.filter(p => (shares.get(p.id) ?? 0) > 0).map(p => ({ name: p.name, cents: shares.get(p.id) ?? 0 }))
+  const shareSummary = async () => {
+    const text = [
+      title,
+      ...summary.map(row => `${row.name}: ${money(row.cents)}`),
+      t('claim.summaryTotal', { amount: money(paidCents) }),
+    ].filter(Boolean).join('\n')
+    setShareStatus(null)
+    if (typeof navigator.share === 'function') {
+      try {
+        return void (await navigator.share({ title, text }))
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return // closed the share sheet
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text)
+      setShareStatus('copied')
+    } catch {
+      setShareStatus('failed')
+    }
+  }
 
   const shareOf = (item: ClaimItemView, units: Units, id: string) => {
     // Claims saved before units existed keep the server's equal split until someone changes them.
@@ -405,6 +442,21 @@ export function ClaimItemsPage({
             <>
               <hr className="receipt__rule" />
               <p className="note">{t('claim.unclaimedTotal', { amount: money(unallocated) })}</p>
+              {manage && onAssign && rest.length > 0 && everyone.length > 0 && (
+                <button type="button" className="btn-block" disabled={locked} onClick={splitRest}>
+                  {t('claim.splitRest', { count: rest.length })}
+                </button>
+              )}
+            </>
+          )}
+          {summary.length > 0 && (
+            <>
+              <button type="button" className="btn-block primary" onClick={() => void shareSummary()}>
+                {t('claim.shareSummary')}
+              </button>
+              <p role="status" className="note">
+                {shareStatus === 'copied' ? t('common.copied') : shareStatus === 'failed' ? t('claim.shareFailed') : ''}
+              </p>
             </>
           )}
         </div>

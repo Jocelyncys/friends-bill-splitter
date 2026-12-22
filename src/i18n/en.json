@@ -273,7 +273,12 @@
     "unitsFor": "Units {{name}} had for {{item}}",
     "unitsMine": "Units you had for {{item}}",
     "howMany": "How many did you have?",
-    "nameUnits": "{{name}} ×{{count}}"
+    "nameUnits": "{{name}} ×{{count}}",
+    "splitRest_one": "Split the rest equally (1 item)",
+    "splitRest_other": "Split the rest equally ({{count}} items)",
+    "shareSummary": "Share who pays what",
+    "summaryTotal": "Total: {{amount}}",
+    "shareFailed": "Could not share or copy. Please try again."
   },
   "actionError": {
     "item_not_found": "This item could not be found.",
