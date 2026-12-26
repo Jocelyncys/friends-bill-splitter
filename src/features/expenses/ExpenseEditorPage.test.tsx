@@ -253,14 +253,16 @@ describe('ExpenseEditorPage', () => {
       expect(screen.getByRole('button', { name: 'Confirm items' })).toBeInTheDocument()
     })
 
-    it('fills Amount paid from the receipt Total line when it differs from the items', async () => {
+    it('fills Tax & charges from the receipt, leaving Amount paid empty when they add up to the Total', async () => {
       recognizeReceipt.mockResolvedValue(['NASI LEMAK 12.50', 'Voucher -2.00', 'SST 6% 0.63', 'Total (MYR) 11.13 11.13'])
       saveExpense.mockResolvedValue({ id: 'x' })
       renderEditor('/event/ev-1/expenses/new?scan=1')
       await pick()
       expect(await screen.findByDisplayValue('NASI LEMAK')).toBeInTheDocument()
-      expect(screen.queryByDisplayValue('Voucher')).not.toBeInTheDocument()
-      expect(screen.getByLabelText('Amount paid')).toHaveValue('11.13')
+      expect(screen.getByLabelText('Voucher amount')).toHaveValue('2.00')
+      expect(screen.getByLabelText('Charge 1 type')).toHaveValue('discount')
+      expect(screen.getByLabelText('SST 6% amount')).toHaveValue('0.63')
+      expect(screen.getByLabelText('Amount paid')).toHaveValue('')
       expect(screen.getByText('Discounts, tax and rounding: −RM 1.37')).toBeInTheDocument()
       await userEvent.click(screen.getByRole('button', { name: 'Confirm items' }))
       await userEvent.type(screen.getByLabelText('Description'), 'Breakfast')
@@ -268,8 +270,19 @@ describe('ExpenseEditorPage', () => {
       await waitFor(() => expect(saveExpense).toHaveBeenCalledTimes(1))
       expect(saveExpense.mock.calls[0][0]).toMatchObject({
         totalCents: 1113,
-        adjustments: [{ kind: 'other', label: null, amountCents: -137, sortOrder: 0 }],
+        adjustments: [
+          { kind: 'discount', label: 'Voucher', amountCents: -200, sortOrder: 0 },
+          { kind: 'tax', label: 'SST 6%', amountCents: 63, sortOrder: 1 },
+        ],
       })
+    })
+
+    it('fills Amount paid with the Total when the charges leave a rounding difference', async () => {
+      recognizeReceipt.mockResolvedValue(['FRIED RICE 24.00', 'Service Charge 10% 2.40', 'Rounding 0.02', 'TOTAL 26.42'])
+      renderEditor('/event/ev-1/expenses/new?scan=1')
+      await pick()
+      expect(await screen.findByLabelText('Service Charge 10% amount')).toHaveValue('2.40')
+      expect(screen.getByLabelText('Amount paid')).toHaveValue('26.42')
     })
 
     it('leaves Amount paid empty when the receipt total equals the items, even if something was typed before', async () => {

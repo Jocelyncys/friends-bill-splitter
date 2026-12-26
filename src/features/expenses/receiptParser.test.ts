@@ -100,6 +100,10 @@ describe('parseReceipt total', () => {
     expect(totalCents).toBe(2500)
   })
 
+  it('leaves out discounts printed between the items (already taken off the item prices)', () => {
+    expect(parseReceipt(realReceipt).charges).toEqual([])
+  })
+
   it('no longer produces adjustment rows', () => {
     expect(parseReceipt(realReceipt)).not.toHaveProperty('adjustments')
   })
@@ -307,6 +311,29 @@ describe('realistic Malaysian receipts', () => {
     expect(receipt.subtotalCents).toBe(6650)
     expect(receipt.totalCents).toBe(7715)
     expect(receipt.warnings).toEqual([])
+  })
+
+  it('restaurant: keeps the service charge and SST lines as charges', () => {
+    const receipt = parseReceipt([
+      'Fried Rice 2 @ 12.00 24.00',
+      'Sweet Sour Fish 38.00',
+      'Chinese Tea 3 1.50 4.50',
+      'Sub Total 66.50',
+      'Service Charge 10% 6.65',
+      'SST 6% 3.99',
+      'Voucher: -RM 5.00',
+      'Rounding 0.01',
+      'Grand Total 72.15',
+    ])
+    expect(receipt.charges).toEqual([
+      { kind: 'service', label: 'Service Charge 10%', totalCents: 665 },
+      { kind: 'tax', label: 'SST 6%', totalCents: 399 },
+      { kind: 'discount', label: 'Voucher', totalCents: 500 },
+    ])
+  })
+
+  it('leaves out tax that the prices already include', () => {
+    expect(parseReceipt(['Nasi Lemak 10.60', 'SST 6% (incl.) 0.60', 'Total 10.60']).charges).toEqual([])
   })
 
   it('noisy: OCR-mangled keywords, a subtotal that does not match, two different totals and a low-confidence row', () => {

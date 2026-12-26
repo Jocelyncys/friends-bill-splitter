@@ -216,6 +216,8 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
     })
   }
 
+  const chargeLabelFor = (kind: ChargeKind) => t(`editor.charges.kind.${kind}`)
+
   const scanReceipt = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -254,15 +256,24 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
       }))
       setCheckIds(new Set(scanned.filter((_, i) => parsed.items[i].lowConfidence).map(item => item.id)))
       setScanWarnings(parsed.warnings)
-      // The receipt's Total line is the amount paid. It only describes the scanned items, so it fills Amount paid
-      // when they replace an empty form and differ from it.
-      const scannedCents = parsed.items.reduce((sum, item) => sum + item.totalCents, 0)
+      // The receipt's service charge, tax and discount lines, and its Total line (the amount paid), only describe the
+      // scanned items, so they fill Tax & charges and Amount paid when the items replace an empty form. Amount paid
+      // is filled only when the Total differs from the items plus the charges (the rest is rounding).
+      const charges: DraftCharge[] = parsed.charges.map(c => ({
+        id: crypto.randomUUID(),
+        kind: c.kind,
+        label: c.label || chargeLabelFor(c.kind),
+        amount: centsToText(c.totalCents),
+      }))
+      const scannedCents =
+        parsed.items.reduce((sum, item) => sum + item.totalCents, 0) +
+        parsed.charges.reduce((sum, c) => sum + (c.kind === 'discount' ? -c.totalCents : c.totalCents), 0)
       const total = parsed.totalCents
       setDraft(d => {
         // The shop name fills a blank description; a typed one is kept.
         const description = d.description.trim() === '' && parsed.merchant ? parsed.merchant.slice(0, 120) : d.description
-        if (!isUntouched(d.items)) return { ...d, description, items: [...d.items, ...scanned] }
-        return { ...d, description, items: scanned, amount: total !== undefined && total !== scannedCents ? centsToText(total) : '' }
+        if (!isUntouched(d.items) || (d.charges ?? []).length > 0) return { ...d, description, items: isUntouched(d.items) ? scanned : [...d.items, ...scanned] }
+        return { ...d, description, items: scanned, charges, amount: total !== undefined && total !== scannedCents ? centsToText(total) : '' }
       })
       setScanProgress(null)
       setOcrMessage(t('editor.scan.reviewHint'))
@@ -326,7 +337,6 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
   const chargesTotal = charges.reduce((sum, c) => sum + (chargeCents(c) ?? 0), 0)
   const setCharge = (index: number, patch: Partial<DraftCharge>) =>
     set('charges', charges.map((c, i) => (i === index ? { ...c, ...patch } : c)))
-  const chargeLabel = (kind: ChargeKind) => t(`editor.charges.kind.${kind}`)
   // Amount paid when typed (and valid), else the items plus the charges. Different from the items: the difference
   // is the discounts, tax and rounding.
   const paidCents = !itemized
@@ -592,11 +602,11 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
                     value={charge.kind}
                     onChange={e => {
                       const kind = e.target.value as ChargeKind
-                      setCharge(index, { kind, label: chargeLabel(kind) })
+                      setCharge(index, { kind, label: chargeLabelFor(kind) })
                     }}
                   >
                     {CHARGE_KINDS.map(kind => (
-                      <option key={kind} value={kind}>{chargeLabel(kind)}</option>
+                      <option key={kind} value={kind}>{chargeLabelFor(kind)}</option>
                     ))}
                   </select>
                   <input
@@ -623,7 +633,7 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
                   onClick={() => {
                     // The first row is usually the service charge, then the tax.
                     const kind: ChargeKind = charges.some(c => c.kind === 'service') ? 'tax' : 'service'
-                    set('charges', [...charges, { id: crypto.randomUUID(), kind, label: chargeLabel(kind), amount: '' }])
+                    set('charges', [...charges, { id: crypto.randomUUID(), kind, label: chargeLabelFor(kind), amount: '' }])
                   }}
                 >
                   <PlusIcon />{t('editor.charges.add')}

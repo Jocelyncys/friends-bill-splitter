@@ -22,8 +22,13 @@ export type ReceiptWarning =
   | { kind: 'multiple_totals' }
   | { kind: 'no_total' }
 
+/** A bill-level line after the items: the amount as printed (a discount is taken off). */
+export type ParsedReceiptCharge = { kind: 'service' | 'tax' | 'discount'; label: string; totalCents: number }
+
 export type ParsedReceipt = {
   items: ParsedReceiptItem[]
+  /** Service charge, tax and discount lines after the items (empty when they do not fit the Total line). */
+  charges: ParsedReceiptCharge[]
   /** The amount paid, from the Total line. */
   totalCents?: number
   subtotalCents?: number
@@ -269,6 +274,13 @@ const QTY_LINE = new RegExp(String.raw`^(\d{1,3})\s*[x×@]\s*(?:RM\s*)?${MONEY_S
 
 const MERCHANT_LOOKAHEAD = 4
 
+/** "Service Charge 10% 6.65" -> "Service Charge 10%": the text before the amount, without separators. */
+function chargeLabel(text: string): string {
+  const first = [...text.matchAll(MONEY)][0]
+  const head = first ? text.slice(0, first.index) : text
+  return head.replace(/^[^\p{L}]+/u, '').replace(/[\s:=\-–(（]*(?:RM)?[\s:=\-–(（]*$/iu, '').replace(/\s+/g, ' ').trim().slice(0, 60)
+}
+
 function cleanMerchant(text: string): string | undefined {
   const name = text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}).]+$/gu, '').replace(/\s+/g, ' ').trim()
   return name.length >= 2 && name.length <= 60 && (name.match(/\p{L}/gu)?.length ?? 0) >= 3 ? name : undefined
@@ -287,6 +299,10 @@ export function parseReceipt(input: Array<string | OcrLine>): ParsedReceipt {
   let subtotalCents: number | undefined
   let pendingName: { text: string; confidence?: number } | undefined
   let seenPrice = false
+  // Charge lines and the line of the last item: discounts printed between items belong to an item (its price is
+  // already after the discount), so only the lines after the last item are bill-level.
+  const chargeLines: Array<ParsedReceiptCharge & { index: number }> = []
+  let lastItemIndex = -1
 
   texts.forEach((text, index) => {
     const confidence = lines[index].confidence
@@ -294,6 +310,9 @@ export function parseReceipt(input: Array<string | OcrLine>): ParsedReceipt {
     const hasMoney = lastAmount(text) !== null
     if (kind === 'subtotal' && subtotalCents === undefined && hasMoney) subtotalCents = lastAmount(text) ?? undefined
     if (kind !== 'item') {
+      if ((kind === 'service' || kind === 'tax' || kind === 'discount') && hasMoney) {
+        chargeLines.push({ kind, label: chargeLabel(text), totalCents: lastAmount(text) ?? 0, index })
+      }
       if (hasMoney) seenPrice = true
       pendingName = undefined
       return
@@ -303,7 +322,7 @@ export function parseReceipt(input: Array<string | OcrLine>): ParsedReceipt {
       const totalCents = toCents(qtyLine[4], qtyLine[5])
       if (totalCents !== null) {
         const item = resolveItem(`${pendingName.text} ${qtyLine[1]} x ${qtyLine[2]}.${qtyLine[3]}`, totalCents)
-        pushItem(item, Math.min(pendingName.confidence ?? 1, confidence ?? 1))
+        pushItem(item, Math.min(pendingName.confidence ?? 1, confidence ?? 1), index)
       }
       pendingName = undefined
       seenPrice = true
@@ -321,14 +340,15 @@ export function parseReceipt(input: Array<string | OcrLine>): ParsedReceipt {
     pendingName = undefined
     const totalCents = toCents(match[2], match[3])
     if (totalCents === null) return
-    pushItem(resolveItem(match[1], totalCents), confidence)
+    pushItem(resolveItem(match[1], totalCents), confidence, index)
   })
 
-  function pushItem(item: ReturnType<typeof resolveItem>, confidence: number | undefined) {
+  function pushItem(item: ReturnType<typeof resolveItem>, confidence: number | undefined, index: number) {
     const { unsure, ...rest } = item
     if (!rest.description || !/\p{L}/u.test(rest.description) || classifyReceiptLine(rest.description) !== 'item') return
     const low = unsure || (confidence !== undefined && confidence < LOW_CONFIDENCE)
     items.push(low ? { ...rest, lowConfidence: true } : rest)
+    lastItemIndex = index
   }
 
   const { totalCents, amounts } = findTotals(texts)
@@ -340,8 +360,15 @@ export function parseReceipt(input: Array<string | OcrLine>): ParsedReceipt {
   if (new Set(amounts).size > 1) warnings.push({ kind: 'multiple_totals' })
   if (totalCents === undefined && items.length > 0) warnings.push({ kind: 'no_total' })
 
+  let charges: ParsedReceiptCharge[] = chargeLines.filter(c => c.index > lastItemIndex).map(c => ({ kind: c.kind, label: c.label, totalCents: c.totalCents }))
+  // Prices that already include the tax ("SST 6% included 1.20"): adding the charges would take the bill further
+  // from the Total line, so they are left out.
+  const withCharges = itemsCents + charges.reduce((sum, c) => sum + (c.kind === 'discount' ? -c.totalCents : c.totalCents), 0)
+  if (items.length === 0 || (totalCents !== undefined && Math.abs(withCharges - totalCents) > Math.abs(itemsCents - totalCents))) charges = []
+
   return {
     items,
+    charges,
     ...(totalCents !== undefined ? { totalCents } : {}),
     ...(subtotalCents !== undefined ? { subtotalCents } : {}),
     ...(merchant !== undefined ? { merchant } : {}),
