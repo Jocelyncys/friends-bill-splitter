@@ -55,6 +55,16 @@ describe('ClaimItemsRoute', () => {
     mocks.claimItem.mockResolvedValue(undefined)
   })
 
+  it('shows "Step 2 of 4" only for a single bill', async () => {
+    const { unmount } = renderRoute()
+    expect(await screen.findByText('Satay')).toBeInTheDocument()
+    expect(screen.queryByText(/Step 2 of 4/)).not.toBeInTheDocument()
+    unmount()
+    mocks.getEventHome.mockResolvedValue({ ...home, event: { ...home.event, mode: 'single_bill' } })
+    renderRoute()
+    expect(await screen.findByText('Step 2 of 4: Assign')).toBeInTheDocument()
+  })
+
   it('reloads the claims after an action', async () => {
     renderRoute()
     await userEvent.click(await screen.findByRole('button', { name: 'Claim for me' }))
@@ -138,7 +148,7 @@ describe('ClaimItemsRoute', () => {
     await vi.waitFor(() => expect(mocks.assignItemUnits).toHaveBeenCalledWith('t1', [{ memberId: 'x', units: 1 }]))
   })
 
-  it('shows the net of an older expense with several adjustment rows as one line', async () => {
+  it('shows each tax, charge and discount row on its own line', async () => {
     mocks.getExpenseClaims.mockResolvedValue({
       ...claims,
       totalCents: 857,
@@ -148,8 +158,9 @@ describe('ClaimItemsRoute', () => {
       ],
     })
     renderRoute()
-    expect((await screen.findByText('Discounts, tax and rounding')).parentElement).toHaveTextContent('−RM 1.43')
-    expect(screen.queryByText('Voucher')).not.toBeInTheDocument()
+    expect((await screen.findByText('Voucher')).parentElement).toHaveTextContent('−RM 2.00')
+    expect(screen.getByText('SST').parentElement).toHaveTextContent('+RM 0.57')
+    expect(screen.queryByText('Discounts, tax and rounding')).not.toBeInTheDocument()
   })
 
   it('keeps the previous claims and shows a banner when a reload fails', async () => {

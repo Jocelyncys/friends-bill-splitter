@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } 
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { FlowSteps } from '../../components/FlowSteps'
 import { AlertIcon, CameraIcon, CheckIcon, ChevronDownIcon, ImageIcon, PlusIcon, TrashIcon } from '../../components/icons'
 import type { ShellContext } from '../../components/shellContext'
 import { shortDate } from '../../lib/shortDate'
@@ -15,7 +16,9 @@ import { displayNames } from '../events/memberNames'
 import { useEventHome } from '../events/useEventHome'
 import {
   buildPayload,
+  CHARGE_KINDS,
   centsToText,
+  chargeCents,
   customDifference,
   draftFromPayload,
   itemCentsByPerson,
@@ -23,6 +26,8 @@ import {
   parseQuantity,
   unitsTaken,
   validateDraft,
+  type ChargeKind,
+  type DraftCharge,
   type DraftItem,
   type DraftSplitMethod,
   type ExpenseDraft,
@@ -317,8 +322,16 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
   )
   const reviewing = itemized && ocrState === 'review'
   const itemsTotal = draft.items.reduce((sum, item) => sum + (parseMoneyToCents(item.price) ?? 0), 0)
-  // Amount paid, when typed, valid and different from the items: the difference is the discounts, tax and rounding.
-  const paidCents = itemized ? parseMoneyToCents(draft.amount) : null
+  const charges = draft.charges ?? []
+  const chargesTotal = charges.reduce((sum, c) => sum + (chargeCents(c) ?? 0), 0)
+  const setCharge = (index: number, patch: Partial<DraftCharge>) =>
+    set('charges', charges.map((c, i) => (i === index ? { ...c, ...patch } : c)))
+  const chargeLabel = (kind: ChargeKind) => t(`editor.charges.kind.${kind}`)
+  // Amount paid when typed (and valid), else the items plus the charges. Different from the items: the difference
+  // is the discounts, tax and rounding.
+  const paidCents = !itemized
+    ? null
+    : draft.amount.trim() !== '' ? parseMoneyToCents(draft.amount) : charges.length > 0 ? itemsTotal + chargesTotal : null
   const paidDifference = paidCents !== null && paidCents !== itemsTotal ? paidCents - itemsTotal : 0
   const difference = customDifference(draft.amount, draft.shares)
   const people = home.members.map(m => ({ id: m.userId, name: nameOf(m.userId, m.displayName) }))
@@ -400,6 +413,8 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
   }
 
   return (
+    <>
+    {home.event.mode === 'single_bill' && <FlowSteps step={1} />}
     <main>
       <h1>{t(editing ? 'editor.editTitle' : 'editor.title')}</h1>
       {!online && <p role="status" className="muted">{t('editor.offlineHint')}</p>}
@@ -411,6 +426,15 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
             <input value={draft.description} onChange={e => set('description', e.target.value)} autoComplete="off" />
           </label>
           {fieldError('description')}
+
+          <div className="segmented" role="group" aria-label={t('editor.splitHow')}>
+            <button type="button" aria-pressed={draft.splitMethod === 'equal'} onClick={() => changeMethod('equal')}>
+              {t('editor.method.equal')}
+            </button>
+            <button type="button" aria-pressed={itemized} onClick={() => !itemized && changeMethod('items')}>
+              {t('editor.byItems')}
+            </button>
+          </div>
 
           {!itemized && (
             <>
@@ -559,12 +583,59 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
             </div>
             <p className="group__total">{t('editor.total')} <strong className="amount">{money(itemsTotal)}</strong></p>
             {fieldError('items')}
+            <div className="field" role="group" aria-labelledby={`${formId}-charges`}>
+              <span id={`${formId}-charges`} className="field__label">{t('editor.charges.title')}</span>
+              {charges.map((charge, index) => (
+                <div key={charge.id} className="charge-row">
+                  <select
+                    aria-label={t('editor.charges.type', { n: index + 1 })}
+                    value={charge.kind}
+                    onChange={e => {
+                      const kind = e.target.value as ChargeKind
+                      setCharge(index, { kind, label: chargeLabel(kind) })
+                    }}
+                  >
+                    {CHARGE_KINDS.map(kind => (
+                      <option key={kind} value={kind}>{chargeLabel(kind)}</option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label={t('editor.charges.amount', { name: charge.label })}
+                    inputMode="decimal"
+                    value={charge.amount}
+                    onChange={e => setCharge(index, { amount: e.target.value })}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={t('editor.charges.remove', { name: charge.label })}
+                    onClick={() => set('charges', charges.filter((_, i) => i !== index))}
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
+              ))}
+              <div className="group__actions">
+                <button
+                  type="button"
+                  className="add-row"
+                  onClick={() => {
+                    // The first row is usually the service charge, then the tax.
+                    const kind: ChargeKind = charges.some(c => c.kind === 'service') ? 'tax' : 'service'
+                    set('charges', [...charges, { id: crypto.randomUUID(), kind, label: chargeLabel(kind), amount: '' }])
+                  }}
+                >
+                  <PlusIcon />{t('editor.charges.add')}
+                </button>
+              </div>
+            </div>
             <label className="field">
               <span className="field__label">{t('editor.paid.label')}</span>
               <input
                 inputMode="decimal"
                 value={draft.amount}
-                placeholder={itemsTotal > 0 ? centsToText(itemsTotal) : undefined}
+                placeholder={itemsTotal + chargesTotal > 0 ? centsToText(itemsTotal + chargesTotal) : undefined}
                 onChange={e => set('amount', e.target.value)}
                 autoComplete="off"
               />
@@ -707,5 +778,6 @@ function EditorForm({ home, saved, editing = false, claims = {}, claimUnits = {}
         </ConfirmDialog>
       )}
     </main>
+    </>
   )
 }

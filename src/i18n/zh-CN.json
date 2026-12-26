@@ -144,7 +144,8 @@
       "shares_mismatch": "各项金额之和必须等于总额。",
       "items_invalid": "每个项目都需要名称、有效价格，以及（如需要）分配对象。",
       "units_exceed_quantity": "某个项目分出的份数超过了它的数量。",
-      "units_incomplete": "请把每个项目的每一份都分给某人。"
+      "units_incomplete": "请把每个项目的每一份都分给某人。",
+      "charges_invalid": "每项税费都需要至少 0.01 的金额，且账单总额至少为 0.01。"
     },
     "scan": {
       "previewAlt": "收据照片预览",
@@ -199,7 +200,21 @@
     },
     "itemN": "项目 {{n}}",
     "qty": "数量",
-    "itemQuantity": "项目 {{n}} 数量"
+    "itemQuantity": "项目 {{n}} 数量",
+    "byItems": "按项目",
+    "charges": {
+      "title": "税费与服务费",
+      "type": "费用 {{n}} 类型",
+      "amount": "{{name}}金额",
+      "remove": "删除{{name}}",
+      "add": "添加税费或服务费",
+      "kind": {
+        "service": "服务费",
+        "tax": "税（SST）",
+        "discount": "折扣"
+      }
+    },
+    "splitHow": "分账方式"
   },
   "expenseError": {
     "payer_not_allowed": "你不能记录由他人支付的开销。",
@@ -278,7 +293,15 @@
     "shareSummary": "分享每人应付",
     "summaryTotal": "合计：{{amount}}",
     "shareFailed": "无法分享或复制，请重试。",
-    "splitRest_one": "其余项目平分（1 项）"
+    "splitRest_one": "其余项目平分（1 项）",
+    "summaryLink": "打开账单：{{url}}",
+    "viewLabel": "分配",
+    "viewByItem": "按项目",
+    "viewByPerson": "按人",
+    "pickPerson": "选择一个人",
+    "whatDidHave": "{{name}} 点了什么？",
+    "sharedWith_one": "{{count}} 人分摊",
+    "sharedWith_other": "{{count}} 人分摊"
   },
   "actionError": {
     "item_not_found": "找不到这个项目。",
@@ -421,5 +444,13 @@
     "discardBody": "它只保存在此设备上，放弃后将无法找回。",
     "settleBlocked": "结算前需要先同步保存在此设备上的支出。",
     "checking": "正在检查保存在此设备上的支出…"
+  },
+  "flow": {
+    "label": "进度",
+    "step": "第 {{step}} 步，共 {{total}} 步：{{name}}",
+    "name1": "收据",
+    "name2": "分配",
+    "name3": "核对",
+    "name4": "付款"
   }
 }

@@ -518,6 +518,38 @@ describe('ExpenseEditorPage (itemized, several people and amount paid)', () => {
     expect(screen.getByText('Discounts, tax and rounding: +RM 1.20')).toBeInTheDocument()
   })
 
+  it('saves a service charge and a discount as their own rows, adding them to the items', async () => {
+    saveExpense.mockResolvedValue({ id: 'x' })
+    await startHostAssign()
+    await fillItem(1, 'Rice', '10', ['Alice'])
+    await userEvent.click(screen.getByRole('button', { name: 'Add tax or charge' }))
+    await userEvent.type(screen.getByLabelText('Service charge amount'), '1')
+    await userEvent.click(screen.getByRole('button', { name: 'Add tax or charge' }))
+    await userEvent.selectOptions(screen.getByLabelText('Charge 2 type'), 'discount')
+    await userEvent.type(screen.getByLabelText('Discount amount'), '0.50')
+    expect(screen.getByLabelText('Amount paid')).toHaveAttribute('placeholder', '10.50')
+    await save()
+    await waitFor(() => expect(saveExpense).toHaveBeenCalledTimes(1))
+    expect(saveExpense.mock.calls[0][0]).toMatchObject({
+      totalCents: 1050,
+      adjustments: [
+        { kind: 'service', label: 'Service charge', amountCents: 100, sortOrder: 0 },
+        { kind: 'discount', label: 'Discount', amountCents: -50, sortOrder: 1 },
+      ],
+    })
+  })
+
+  it('switches between Split equally and By items without opening More options', async () => {
+    renderEditor()
+    const how = await screen.findByRole('group', { name: 'How to split' })
+    expect(within(how).getByRole('button', { name: 'Split equally' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(within(how).getByRole('button', { name: 'By items' }))
+    expect(within(how).getByRole('button', { name: 'By items' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Item 1 name')).toBeInTheDocument()
+    await userEvent.click(within(how).getByRole('button', { name: 'Split equally' }))
+    expect(screen.queryByLabelText('Item 1 name')).not.toBeInTheDocument()
+  })
+
   it('sends no adjustment when Amount paid is empty or equals the items', async () => {
     saveExpense.mockResolvedValue({ id: 'x' })
     await startHostAssign()
@@ -555,7 +587,9 @@ describe('ExpenseEditorPage (itemized, several people and amount paid)', () => {
     })
     renderEditor('/event/ev-1/expenses/x-4/edit')
     const pays = await screen.findByRole('list', { name: 'What each person pays' })
-    expect(screen.getByLabelText('Amount paid')).toHaveValue('25.00')
+    // The saved voucher comes back as its own row; Amount paid stays empty (items plus charges).
+    expect(screen.getByLabelText('Amount paid')).toHaveValue('')
+    expect(screen.getByLabelText('Voucher amount')).toHaveValue('3.57')
     expect(within(pays).getByText('Items RM 11.11 → pays RM 9.72')).toBeInTheDocument()
     expect(within(pays).getByText('Items RM 17.46 → pays RM 15.28')).toBeInTheDocument()
   })

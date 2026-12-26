@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useOutletContext, useParams } from 'react-router-dom'
+import { FlowSteps } from '../../components/FlowSteps'
 import type { ShellContext } from '../../components/shellContext'
 import { createEventRepository } from '../events/eventRepository'
 import { displayNames } from '../events/memberNames'
 import { EventStatus } from '../events/EventStatus'
+import { readInviteToken } from '../events/inviteToken'
 import { useEventHome } from '../events/useEventHome'
 import { ActionError, createClaimRepository, type ExpenseClaims } from './claimRepository'
 import { ClaimItemsPage, type ClaimItemView } from './ClaimItemsPage'
@@ -132,7 +134,14 @@ export function ClaimItemsRoute() {
     }
   }
 
+  // On the host's device the invite link (friends who have not joined can join and take their name), else this bill.
+  const token = readInviteToken(eventId)
+  const base = `${window.location.origin}${window.location.pathname}`
+  const shareUrl = token ? `${base}#/join/${token}` : `${base}#/event/${eventId}/expenses/${expenseId}/claim`
+
   return (
+    <>
+    {home.event.mode === 'single_bill' && <FlowSteps step={2} />}
     <ClaimItemsPage
       role={home.me.role}
       currentUserId={home.me.userId}
@@ -160,6 +169,9 @@ export function ClaimItemsRoute() {
       onToggleClosed={closed => void run(() => repository.setClaimingClosed(expenseId, closed))}
       onAddPerson={home.me.role === 'participant' ? undefined : addPerson}
       title={claims.description}
+      shareUrl={shareUrl}
+      adjustmentLines={claims.adjustments.map(adj => ({ label: adj.label ?? t('editor.paid.line'), amountCents: adj.amountCents }))}
     />
+    </>
   )
 }

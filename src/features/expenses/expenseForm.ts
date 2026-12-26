@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { allocateEqual, itemShares, validateCustomAllocation } from '../../domain/allocation'
-import type { SaveExpensePayload } from './expenseRepository'
+import type { SaveExpenseAdjustment, SaveExpensePayload } from './expenseRepository'
 
 // ---- money text <-> integer cents (string parsing only, never float math) ----
 
@@ -36,6 +36,17 @@ export type DraftItem = {
   assigneeIds: string[]
   quantity?: string
   units?: Record<string, number>
+}
+
+/** A bill line on top of the items: the amount is what the receipt shows (a discount is taken off). */
+export type ChargeKind = 'service' | 'tax' | 'discount'
+export const CHARGE_KINDS: ChargeKind[] = ['service', 'tax', 'discount']
+export type DraftCharge = { id: string; kind: ChargeKind; label: string; amount: string }
+
+/** Signed cents of a charge (a discount is negative), or null when the amount is not valid. */
+export function chargeCents(charge: DraftCharge): number | null {
+  const cents = parseMoneyToCents(charge.amount)
+  return cents === null ? null : charge.kind === 'discount' ? -cents : cents
 }
 
 export const MAX_QUANTITY = 999
@@ -88,6 +99,8 @@ export type ExpenseDraft = {
   participantIds: string[]
   shares: Record<string, string>
   items: DraftItem[]
+  /** Itemized: service charge, tax and discount rows. Without Amount paid the total is the items plus these. */
+  charges?: DraftCharge[]
 }
 
 export type FormErrors = Partial<
@@ -116,9 +129,10 @@ const rowItem = z.object({
 const claimItem = rowItem.extend({ assigneeIds: z.array(id) })
 // Itemized: what was paid, when it differs from the items total (null = same as the items).
 const paidCents = cents.nullable()
+const charges = z.array(z.object({ id, kind: z.enum(['service', 'tax', 'discount']), label: z.string().min(1).max(60), cents: z.number().int() })).default([])
 
 export const expenseFormSchema = z.discriminatedUnion('splitMethod', [
-  z.object({ ...common, splitMethod: z.literal('items'), items: z.array(claimItem).min(1), paidCents }),
+  z.object({ ...common, splitMethod: z.literal('items'), items: z.array(claimItem).min(1), paidCents, charges }),
   z.object({ ...common, splitMethod: z.literal('equal'), totalCents: cents, participantIds: z.array(id).min(1) }),
   z
     .object({
@@ -135,6 +149,7 @@ export const expenseFormSchema = z.discriminatedUnion('splitMethod', [
     splitMethod: z.literal('host_assignment'),
     items: z.array(rowItem.extend({ assigneeIds: z.array(id).min(1) })).min(1),
     paidCents,
+    charges,
   }),
 ])
 
@@ -172,7 +187,16 @@ export function validateDraft(draft: ExpenseDraft): { ok: true; values: ExpenseF
     // so save_expense's adjustments_need_items cannot happen from this form.
     const paidCents = draft.amount.trim() === '' ? null : parseMoneyToCents(draft.amount)
     if (draft.amount.trim() !== '' && paidCents === null) errors.amount = 'amount_invalid'
-    raw = { ...draft, items, paidCents }
+    const charges = (draft.charges ?? []).map(c => ({ id: c.id, kind: c.kind, label: c.label, cents: chargeCents(c) }))
+    const itemsCents = items.reduce((total, item) => total + (item.priceCents ?? 0), 0)
+    // Every charge needs an amount, and without Amount paid the bill must still come to at least 0.01.
+    if (
+      charges.some(c => c.cents === null) ||
+      (paidCents === null && itemsCents + charges.reduce((total, c) => total + (c.cents ?? 0), 0) < 1)
+    ) {
+      errors.amount ??= 'charges_invalid'
+    }
+    raw = { ...draft, items, paidCents, charges }
   } else {
     const totalCents = parseMoneyToCents(draft.amount)
     if (totalCents === null) errors.amount = 'amount_invalid'
@@ -246,12 +270,18 @@ export function buildPayload(ctx: { id: string; eventId: string; category?: stri
         totalCents: item.priceCents,
         sortOrder,
       }))
-      // A different amount paid becomes ONE unlabelled 'other' adjustment (paid - items), so the total is what was
-      // paid. Its id is the expense id: one per expense, stable across retries and re-saves.
+      // Each charge is a labelled adjustment. What Amount paid leaves over becomes ONE unlabelled 'other' adjustment
+      // (paid - items - charges), so the total is what was paid. Its id is the expense id: one per expense, stable
+      // across retries and re-saves.
       const itemsCents = items.reduce((sum, item) => sum + item.totalCents, 0)
-      const paid = values.paidCents ?? itemsCents
-      const adjustments =
-        paid === itemsCents ? [] : [{ id: ctx.id, kind: 'other' as const, label: null, amountCents: paid - itemsCents, sortOrder: 0 }]
+      const adjustments: SaveExpenseAdjustment[] = values.charges
+        .filter(c => c.cents !== 0)
+        .map((c, sortOrder) => ({ id: c.id, kind: c.kind, label: c.label, amountCents: c.cents, sortOrder }))
+      const withCharges = itemsCents + adjustments.reduce((sum, a) => sum + a.amountCents, 0)
+      const paid = values.paidCents ?? withCharges
+      if (paid !== withCharges) {
+        adjustments.push({ id: ctx.id, kind: 'other', label: null, amountCents: paid - withCharges, sortOrder: adjustments.length })
+      }
       const totalCents = paid
       // One allocation per assignee: the equal split of the item, or by units on a quantity > 1 item (save_expense
       // checks the same rules). Items with self-claims never carry assignees here (the server keeps their claims).
@@ -282,10 +312,20 @@ export function draftFromPayload(payload: SaveExpensePayload): ExpenseDraft {
   const base = { description: payload.description, payerUserId: payload.payerUserId, expenseDate: payload.expenseDate }
   const ids = payload.allocations.map(a => a.participantUserId)
   if (payload.splitMethod === 'item_claim' || payload.splitMethod === 'host_assignment') {
+    // Labelled service / tax / discount rows come back as charges; anything else (the unlabelled 'other' row, or
+    // rows from older versions) stays in Amount paid, which is then the total.
+    const isCharge = (a: SaveExpenseAdjustment) =>
+      a.label !== null && (a.kind === 'discount' ? a.amountCents < 0 : (a.kind === 'service' || a.kind === 'tax') && a.amountCents > 0)
+    const adjustments = payload.adjustments ?? []
     return {
       ...base,
-      // With adjustments (one, or several from older versions) the total is the amount paid.
-      amount: (payload.adjustments ?? []).length > 0 ? centsToText(payload.totalCents) : '',
+      amount: adjustments.every(isCharge) ? '' : centsToText(payload.totalCents),
+      charges: adjustments.filter(isCharge).map(a => ({
+        id: a.id,
+        kind: a.kind as ChargeKind,
+        label: a.label ?? '',
+        amount: centsToText(Math.abs(a.amountCents)),
+      })),
       splitMethod: payload.splitMethod === 'item_claim' ? 'items' : 'host_assignment',
       participantIds: [],
       shares: {},

@@ -1786,3 +1786,93 @@ input[type='radio']:focus-visible {
   gap: 10px;
   min-height: 44px;
 }
+
+/* Two or more choices in one row: assign by item / by person, split equally / by items. */
+.segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--rose-deep);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+
+.segmented > button {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.segmented > button[aria-pressed='true'] {
+  background: var(--plum);
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.by-person {
+  display: grid;
+  gap: 12px;
+}
+
+.by-person__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+  min-height: 52px;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.by-person__item > .amount {
+  margin-left: auto;
+}
+
+.by-person__item > .note {
+  flex-basis: 100%;
+  margin: 0;
+  color: inherit;
+  opacity: 0.8;
+}
+
+/* "Step 2 of 4: Assign" on the single-bill pages. */
+.flow-steps {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.flow-steps__label {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--plum);
+  font-weight: 600;
+}
+
+.flow-steps__bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.flow-steps__bar > span {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--rose);
+}
+
+.flow-steps__bar > span[data-done='true'] {
+  background: var(--plum);
+}
+
+/* Tax, service charge and discount rows in the editor. */
+.charge-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7.5rem auto;
+  gap: 8px;
+  align-items: end;
+}

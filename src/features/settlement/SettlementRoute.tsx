@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, useNavigate, useOutletContext, useParams } from 'react-router-dom'
+import { FlowSteps } from '../../components/FlowSteps'
 import type { ShellContext } from '../../components/shellContext'
 import { useOnline } from '../../lib/useOnline'
 import { EventStatus } from '../events/EventStatus'
@@ -77,6 +78,7 @@ export function SettlementRoute({ phase }: { phase: 'preview' | 'payment' }) {
   if (state.status !== 'ready') return <EventStatus state={state} />
   const { home } = state
   const isManager = home.me.role !== 'participant'
+  const singleBill = home.event.mode === 'single_bill'
   const reload = () => {
     setLocalTick(tick => tick + 1)
     shell?.refresh()
@@ -127,6 +129,8 @@ export function SettlementRoute({ phase }: { phase: 'preview' | 'payment' }) {
     }
 
     return (
+      <>
+      {singleBill && <FlowSteps step={3} />}
       <SettlementPage
         phase="preview"
         transfers={[]}
@@ -142,6 +146,7 @@ export function SettlementRoute({ phase }: { phase: 'preview' | 'payment' }) {
         onLater={() => navigate(`/event/${eventId}`)}
         onSettleNow={() => void settle()}
       />
+      </>
     )
   }
 
@@ -168,6 +173,8 @@ export function SettlementRoute({ phase }: { phase: 'preview' | 'payment' }) {
   }
 
   return (
+    <>
+    {singleBill && <FlowSteps step={4} />}
     <SettlementPage
       phase="payment"
       transfers={current.transfers}
@@ -191,5 +198,6 @@ export function SettlementRoute({ phase }: { phase: 'preview' | 'payment' }) {
       missingDetailsFor={missing?.settlementId === current.id ? missing.ids : []}
       onOverride={(transferId, reason) => run(() => payments.override(transferId, reason))}
     />
+    </>
   )
 }

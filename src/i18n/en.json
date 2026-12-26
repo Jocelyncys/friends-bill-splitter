@@ -144,7 +144,8 @@
       "shares_mismatch": "The amounts must add up to the total.",
       "items_invalid": "Every item needs a name, a valid price and (if required) an assignee.",
       "units_exceed_quantity": "An item is given out more times than its quantity.",
-      "units_incomplete": "Give every unit of each item to someone."
+      "units_incomplete": "Give every unit of each item to someone.",
+      "charges_invalid": "Each tax or charge needs an amount of at least 0.01, and the bill must come to at least 0.01."
     },
     "scan": {
       "previewAlt": "Receipt photo preview",
@@ -199,7 +200,21 @@
     },
     "itemN": "Item {{n}}",
     "qty": "Qty",
-    "itemQuantity": "Item {{n}} qty"
+    "itemQuantity": "Item {{n}} qty",
+    "byItems": "By items",
+    "charges": {
+      "title": "Tax & charges",
+      "type": "Charge {{n}} type",
+      "amount": "{{name}} amount",
+      "remove": "Remove {{name}}",
+      "add": "Add tax or charge",
+      "kind": {
+        "service": "Service charge",
+        "tax": "Tax (SST)",
+        "discount": "Discount"
+      }
+    },
+    "splitHow": "How to split"
   },
   "expenseError": {
     "payer_not_allowed": "You cannot record an expense paid by someone else.",
@@ -278,7 +293,15 @@
     "splitRest_other": "Split the rest equally ({{count}} items)",
     "shareSummary": "Share who pays what",
     "summaryTotal": "Total: {{amount}}",
-    "shareFailed": "Could not share or copy. Please try again."
+    "shareFailed": "Could not share or copy. Please try again.",
+    "summaryLink": "Open the bill: {{url}}",
+    "viewLabel": "Assign",
+    "viewByItem": "By item",
+    "viewByPerson": "By person",
+    "pickPerson": "Choose a person",
+    "whatDidHave": "What did {{name}} have?",
+    "sharedWith_one": "Shared by {{count}}",
+    "sharedWith_other": "Shared by {{count}}"
   },
   "actionError": {
     "item_not_found": "This item could not be found.",
@@ -421,5 +444,13 @@
     "discardBody": "It is only saved on this device and will be lost.",
     "settleBlocked": "Settling needs the expenses saved on this device to sync first.",
     "checking": "Checking for expenses saved on this device…"
+  },
+  "flow": {
+    "label": "Progress",
+    "step": "Step {{step}} of {{total}}: {{name}}",
+    "name1": "Receipt",
+    "name2": "Assign",
+    "name3": "Check",
+    "name4": "Pay"
   }
 }

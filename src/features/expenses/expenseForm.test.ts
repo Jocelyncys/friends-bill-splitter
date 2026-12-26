@@ -161,7 +161,7 @@ describe('draftFromPayload', () => {
     ...(adjustments ? { adjustments } : {}),
   })
 
-  it('shows the amount paid of a saved expense with several adjustment rows and collapses them into one on save', () => {
+  it('keeps labelled service, tax and discount rows as charges and folds the rest into Amount paid', () => {
     const adjustments = [
       { id: 'a1', kind: 'discount' as const, label: 'Voucher', amountCents: -500, sortOrder: 0 },
       { id: 'a2', kind: 'tax' as const, label: 'SST', amountCents: 141, sortOrder: 1 },
@@ -170,14 +170,48 @@ describe('draftFromPayload', () => {
     for (const splitMethod of ['item_claim', 'host_assignment'] as const) {
       const saved = legacy(splitMethod, adjustments)
       const draft = draftFromPayload(saved)
+      // The rounding row is not a charge, so Amount paid holds the total.
       expect(draft.amount).toBe('25.00')
+      expect(draft.charges).toEqual([
+        { id: 'a1', kind: 'discount', label: 'Voucher', amount: '5.00' },
+        { id: 'a2', kind: 'tax', label: 'SST', amount: '1.41' },
+      ])
       const again = validateDraft(draft)
       if (!again.ok) throw new Error('refilled form invalid')
       expect(buildPayload({ id: 'e1', eventId: 'ev' }, again.values)).toEqual({
         ...saved,
-        adjustments: [{ id: 'e1', kind: 'other', label: null, amountCents: -357, sortOrder: 0 }],
+        adjustments: [
+          { id: 'a1', kind: 'discount', label: 'Voucher', amountCents: -500, sortOrder: 0 },
+          { id: 'a2', kind: 'tax', label: 'SST', amountCents: 141, sortOrder: 1 },
+          { id: 'e1', kind: 'other', label: null, amountCents: 2, sortOrder: 2 },
+        ],
       })
     }
+  })
+
+  it('adds the charges to the items when Amount paid is empty, and round-trips them', () => {
+    const charges = [
+      { id: 'c1', kind: 'service' as const, label: 'Service charge', amount: '2.00' },
+      { id: 'c2', kind: 'discount' as const, label: 'Discount', amount: '0.50' },
+    ]
+    const draft: ExpenseDraft = { ...head, splitMethod: 'host_assignment', amount: '', items, charges }
+    const r = validateDraft(draft)
+    if (!r.ok) throw new Error(JSON.stringify(r.errors))
+    const payload = buildPayload({ id: 'e1', eventId: 'ev' }, r.values)
+    const itemsCents = payload.items.reduce((sum, item) => sum + item.totalCents, 0)
+    expect(payload.totalCents).toBe(itemsCents + 150)
+    expect(payload.adjustments).toEqual([
+      { id: 'c1', kind: 'service', label: 'Service charge', amountCents: 200, sortOrder: 0 },
+      { id: 'c2', kind: 'discount', label: 'Discount', amountCents: -50, sortOrder: 1 },
+    ])
+    const back = draftFromPayload(payload)
+    expect(back.amount).toBe('')
+    expect(back.charges).toEqual(charges)
+  })
+
+  it('blocks a charge without a valid amount', () => {
+    const draft: ExpenseDraft = { ...head, splitMethod: 'host_assignment', amount: '', items, charges: [{ id: 'c1', kind: 'tax', label: 'Tax', amount: 'abc' }] }
+    expect(validateDraft(draft)).toMatchObject({ ok: false, errors: { amount: 'charges_invalid' } })
   })
 
   it('round-trips an amount paid exactly (offline drafts and edits)', () => {

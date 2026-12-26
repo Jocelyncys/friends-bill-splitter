@@ -81,6 +81,10 @@ type Props = {
   onAddPerson?: (name: string) => Promise<string | null>
   /** The expense name, first line of the shared "who pays what" summary. */
   title?: string
+  /** Last line of the shared summary: where friends open the bill. */
+  shareUrl?: string
+  /** The bill's tax, service charge, discount... rows (signed cents); defaults to one line of adjustmentCents. */
+  adjustmentLines?: Array<{ label: string; amountCents: number }>
 }
 
 type Pick = string[] | Units | number
@@ -110,6 +114,8 @@ export function ClaimItemsPage({
   onToggleClosed,
   onAddPerson,
   title = '',
+  shareUrl,
+  adjustmentLines,
 }: Props) {
   const { t, i18n } = useTranslation()
   // Picks tapped but not saved yet (missing = the saved state), and each item's save status.
@@ -232,12 +238,16 @@ export function ClaimItemsPage({
   }
   const canAddPeople = manage && onAddPerson !== undefined
 
-  // Quantity 1 items nobody has yet. ponytail: quantity > 1 items are split by whole units, so they still need
-  // someone to set the units; an even unit split would only work when the quantity divides by the people.
-  const rest = items.filter(i => i.quantity === 1 && i.claims.length === 0 && picking[`assign:${i.id}`] === undefined)
+  // Items nobody has yet.
+  const rest = items.filter(i => i.claims.length === 0 && picking[`assign:${i.id}`] === undefined)
   const everyone = participants.map(p => p.id)
+  // Whole units as evenly as possible. ponytail: the extra units go to the first people in the list; change them
+  // with the steppers if that is not fair.
+  const evenUnits = (quantity: number): Units =>
+    withoutZeros(Object.fromEntries(everyone.map((id, i) => [id, Math.floor(quantity / everyone.length) + (i < quantity % everyone.length ? 1 : 0)])))
   // Each item saves through the same delayed save as tapping its chips.
-  const splitRest = () => rest.forEach(item => pick(`assign:${item.id}`, item.id, everyone))
+  const splitRest = () =>
+    rest.forEach(item => pick(`assign:${item.id}`, item.id, item.quantity > 1 ? evenUnits(item.quantity) : everyone))
 
   // "Who pays what", once every item has someone.
   const [shareStatus, setShareStatus] = useState<'copied' | 'failed' | null>(null)
@@ -249,6 +259,7 @@ export function ClaimItemsPage({
       title,
       ...summary.map(row => `${row.name}: ${money(row.cents)}`),
       t('claim.summaryTotal', { amount: money(paidCents) }),
+      shareUrl && t('claim.summaryLink', { url: shareUrl }),
     ].filter(Boolean).join('\n')
     setShareStatus(null)
     if (typeof navigator.share === 'function') {
@@ -265,6 +276,22 @@ export function ClaimItemsPage({
       setShareStatus('failed')
     }
   }
+
+  // What the controls show for an item: the pending pick, else the saved state.
+  const savedUnitsOf = (item: ClaimItemView): Units => Object.fromEntries(item.claims.map(c => [c.userId, c.units ?? 1]))
+  const shownUnitsOf = (item: ClaimItemView): Units => {
+    // The managers' pending pick, else my pending count on top of the saved claims.
+    const myPick = picking[`mine:${item.id}`] as number | undefined
+    const saved = savedUnitsOf(item)
+    return (picking[`assign:${item.id}`] as Units | undefined) ?? (myPick !== undefined ? { ...saved, [currentUserId]: myPick } : saved)
+  }
+  const pickedOf = (item: ClaimItemView) => (picking[`assign:${item.id}`] as string[] | undefined) ?? item.claims.map(c => c.userId)
+
+  // Managers can assign item by item (who had this?) or person by person (what did Ali have?).
+  const [view, setView] = useState<'item' | 'person'>('item')
+  const [personId, setPersonId] = useState<string | null>(null)
+  const byPerson = manage && onAssign !== undefined && view === 'person' && participants.length > 0 && items.length > 0
+  const person = participants.find(p => p.id === personId) ?? participants[0]
 
   const shareOf = (item: ClaimItemView, units: Units, id: string) => {
     // Claims saved before units existed keep the server's equal split until someone changes them.
@@ -291,7 +318,77 @@ export function ClaimItemsPage({
         </div>
       )}
       {items.length === 0 && <p className="muted">{t('claim.noItems')}</p>}
-      <div className="row-list">
+      {manage && onAssign && participants.length > 0 && items.length > 0 && (
+        <div className="segmented" role="group" aria-label={t('claim.viewLabel')}>
+          {(['item', 'person'] as const).map(v => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
+              {t(v === 'item' ? 'claim.viewByItem' : 'claim.viewByPerson')}
+            </button>
+          ))}
+        </div>
+      )}
+      {byPerson && person && (
+        <section className="by-person" aria-label={t('claim.viewByPerson')}>
+          <div className="who-had__people" role="group" aria-label={t('claim.pickPerson')}>
+            {participants.map(p => (
+              <button
+                key={p.id}
+                type="button"
+                className="chip toggle-chip"
+                aria-pressed={p.id === person.id}
+                onClick={() => setPersonId(p.id)}
+              >
+                {p.name} <span className="amount">{money(shares.get(p.id) ?? 0)}</span>
+              </button>
+            ))}
+          </div>
+          <h2 className="field__label">{t('claim.whatDidHave', { name: person.name })}</h2>
+          <div className="row-list">
+            {items.map(item => {
+              const saving = status[item.id] === 'saving'
+              const key: PickKey = `assign:${item.id}`
+              if (item.quantity > 1) {
+                const units = shownUnitsOf(item)
+                const left = item.quantity - sum(withoutZeros(units))
+                return (
+                  <div key={item.id} className="unit-row">
+                    <span className="unit-row__name">{item.description}</span>
+                    <UnitStepper
+                      label={t('claim.unitsFor', { name: person.name, item: item.description })}
+                      value={units[person.id] ?? 0}
+                      max={(units[person.id] ?? 0) + left}
+                      disabled={locked}
+                      pending={saving}
+                      onChange={n => pick(key, item.id, { ...units, [person.id]: n })}
+                    >
+                      {money(shareOf(item, units, person.id))}
+                    </UnitStepper>
+                  </div>
+                )
+              }
+              const picked = pickedOf(item)
+              const on = picked.includes(person.id)
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="chip toggle-chip by-person__item"
+                  aria-pressed={on}
+                  disabled={locked}
+                  aria-disabled={saving || undefined}
+                  onClick={() => pick(key, item.id, on ? picked.filter(id => id !== person.id) : [...picked, person.id])}
+                >
+                  {on && <CheckIcon />}
+                  <span>{item.description}</span>
+                  <span className="amount">{money(item.totalCents)}</span>
+                  {picked.length > 1 && <span className="note">{t('claim.sharedWith', { count: picked.length })}</span>}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
+      {!byPerson && <div className="row-list">
       {items.map(item => {
         const mine = item.claims.some(c => c.userId === currentUserId)
         const byUnit = item.quantity > 1
@@ -302,14 +399,9 @@ export function ClaimItemsPage({
         const canSelfClaim = splitMethod === 'item_claim' && !item.assigned && !settled
         const assignKey: PickKey = `assign:${item.id}`
         const mineKey: PickKey = `mine:${item.id}`
-        const savedUnits: Units = Object.fromEntries(item.claims.map(c => [c.userId, c.units ?? 1]))
-        // Units as shown: the managers' pending pick, else my pending count on top of the saved claims.
-        const myPick = picking[mineKey] as number | undefined
-        const shownUnits: Units = (picking[assignKey] as Units | undefined) ??
-          (myPick !== undefined ? { ...savedUnits, [currentUserId]: myPick } : savedUnits)
+        const shownUnits = shownUnitsOf(item)
         const left = item.quantity - sum(withoutZeros(shownUnits))
-        const current = item.claims.map(c => c.userId)
-        const picked = (picking[assignKey] as string[] | undefined) ?? current
+        const picked = pickedOf(item)
         // With the self stepper shown, the manager's own row would be a second control for the same person.
         const unitRows = byUnit ? participants.filter(p => !(canSelfClaim && p.id === currentUserId)) : []
         const statusLine = (
@@ -413,7 +505,7 @@ export function ClaimItemsPage({
           </article>
         )
       })}
-      </div>
+      </div>}
       <section className="receipt" aria-labelledby="claim-shares-title">
         <div className="receipt__paper">
           <h2 id="claim-shares-title" className="receipt__title">{t('claim.sharesTitle')}</h2>
@@ -433,7 +525,9 @@ export function ClaimItemsPage({
             <>
               <hr className="receipt__rule" />
               <p className="expense-row"><span>{t('editor.paid.items')}</span> <span className="amount">{money(itemsCents)}</span></p>
-              <p className="expense-row"><span>{t('editor.paid.line')}</span> <span className="amount">{signedMoney(money, adjustmentCents)}</span></p>
+              {(adjustmentLines ?? [{ label: t('editor.paid.line'), amountCents: adjustmentCents }]).map((line, i) => (
+                <p key={i} className="expense-row"><span>{line.label}</span> <span className="amount">{signedMoney(money, line.amountCents)}</span></p>
+              ))}
               <p className="expense-row receipt__paid"><span>{t('editor.paid.label')}</span> <strong className="amount">{money(paidCents)}</strong></p>
               {pays.length === 0 && <p className="note">{t('claim.paysWaiting')}</p>}
             </>

@@ -1,14 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckIcon, LinkIcon } from '../../components/icons'
+import { readInviteToken } from './inviteToken'
 
-function readToken(eventId: string): string | null {
-  try {
-    return localStorage.getItem(`inviteToken:${eventId}`)
-  } catch {
-    return null
-  }
-}
 
 /** `token` is passed only right after creating an event whose token could not be stored on this device. */
 export function InvitePanel({
@@ -24,7 +18,7 @@ export function InvitePanel({
   const [copied, setCopied] = useState(false)
   // Share fell back to copying: say so next to the Share button.
   const [shareCopied, setShareCopied] = useState(false)
-  const token = unsavedToken ?? readToken(eventId)
+  const token = unsavedToken ?? readInviteToken(eventId)
   if (!token) return <p className="note">{t('event.inviteOnlyOnCreatorDevice')}</p>
   const url = `${window.location.origin}${window.location.pathname}#/join/${token}`
   const writeLink = async () => {
